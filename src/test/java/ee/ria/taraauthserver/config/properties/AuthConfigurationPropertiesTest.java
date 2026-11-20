@@ -8,11 +8,16 @@ import ee.ria.taraauthserver.config.properties.AuthConfigurationProperties.OcspC
 import ee.ria.taraauthserver.config.properties.AuthConfigurationProperties.OcspRetryConfig;
 import ee.ria.taraauthserver.config.properties.AuthConfigurationProperties.PrimaryOcspServer;
 import ee.ria.taraauthserver.config.properties.AuthConfigurationProperties.TruststoreConfigurationProperties;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validation;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -23,6 +28,24 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AuthConfigurationPropertiesTest {
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://example.com, true",
+            "https://inproxy.localhost:32443, true",
+            "https://Example.com, false",
+            "https://EXAMPLE.COM:32443, false"})
+    void validation_siteOriginMustBeInLowerCase(String siteOrigin, boolean valid) throws Exception {
+        AuthConfigurationProperties properties = new AuthConfigurationProperties();
+        properties.setSiteOrigin(URI.create(siteOrigin).toURL());
+
+        try (var validatorFactory = Validation.buildDefaultValidatorFactory()) {
+            assertThat(validatorFactory.getValidator().validate(properties))
+                    .extracting(ConstraintViolation::getMessage)
+                    .filteredOn("tara.site-origin must be in lower case"::equals)
+                    .hasSize(valid ? 0 : 1);
+        }
+    }
 
     @Nested
     class OcspValidation {

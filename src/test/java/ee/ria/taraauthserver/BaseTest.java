@@ -9,6 +9,7 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import ee.ria.taraauthserver.authentication.idcard.OcspResponseTransformer;
+import ee.ria.taraauthserver.logging.LogbackMapperBuilderDecorator;
 import ee.ria.taraauthserver.logging.StatisticsLogger;
 import ee.ria.taraauthserver.logging.StatisticsLogger.SessionStatistics;
 import io.restassured.RestAssured;
@@ -17,6 +18,7 @@ import io.restassured.config.SessionConfig;
 import io.restassured.filter.log.RequestLoggingFilter;
 import io.restassured.filter.log.ResponseLoggingFilter;
 import lombok.extern.slf4j.Slf4j;
+import net.logstash.logback.argument.StructuredArgument;
 import org.hamcrest.CoreMatchers;
 import org.hamcrest.Matcher;
 import org.junit.jupiter.api.AfterEach;
@@ -29,7 +31,10 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.session.Session;
 import org.springframework.session.SessionRepository;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.StringWriter;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -84,6 +89,8 @@ public abstract class BaseTest {
 
     public static final String TARA_SESSION_COOKIE_NAME = "__Host-SESSION";
     public static final String CHARSET_UTF_8 = ";charset=UTF-8";
+    private static final JsonMapper LOG_MAPPER =
+            new LogbackMapperBuilderDecorator().decorate(JsonMapper.builder()).build();
 
     protected static final Map<String, Object> EXPECTED_RESPONSE_HEADERS = new HashMap<>() {{
         put("X-XSS-Protection", "0");
@@ -317,6 +324,55 @@ public abstract class BaseTest {
     }
 
     /**
+     * Asserts that a secret value appears in no log message, marker, structured argument or exception message of the
+     * current test. Markers and structured arguments are checked both as text and as the JSON the log encoder writes,
+     * which serialises objects with Jackson rather than {@code toString()}.
+     */
+    protected void assertNothingIsLoggedContaining(String value) {
+        List<String> offendingMessages = mockAppender.list.stream()
+                .filter(e -> e.getFormattedMessage().contains(value)
+                        || (e.getMarker() != null && e.getMarker().toString().contains(value))
+                        || toLogJson(e).contains(value)
+                        || (e.getThrowableProxy() != null && e.getThrowableProxy().getMessage() != null
+                        && e.getThrowableProxy().getMessage().contains(value)))
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList();
+        assertThat("Value must not be logged", offendingMessages, hasSize(0));
+    }
+
+    /**
+     * Writes the markers and structured arguments of an event as the JSON log encoder does, with the same mapper
+     * configuration.
+     */
+    private static String toLogJson(ILoggingEvent event) {
+        StringWriter writer = new StringWriter();
+        try (JsonGenerator generator = LOG_MAPPER.createGenerator(writer)) {
+            generator.writeStartObject();
+            if (event.getMarkerList() != null) {
+                event.getMarkerList().forEach(marker -> writeMarker(generator, marker));
+            }
+            if (event.getArgumentArray() != null) {
+                for (Object argument : event.getArgumentArray()) {
+                    if (argument instanceof StructuredArgument structuredArgument) {
+                        structuredArgument.writeTo(generator);
+                    }
+                }
+            }
+            generator.writeEndObject();
+        }
+        return writer.toString();
+    }
+
+    private static void writeMarker(JsonGenerator generator, Marker marker) {
+        if (marker instanceof LogstashMarker logstashMarker) {
+            logstashMarker.writeTo(generator);
+        }
+        if (marker.hasReferences()) {
+            marker.iterator().forEachRemaining(reference -> writeMarker(generator, reference));
+        }
+    }
+
+    /**
      * Allows statistics log fields to match regex patterns instead of exact values.
      * Useful for fields that can't use injected test values.
      * Currently not used.
@@ -477,8 +533,13 @@ public abstract class BaseTest {
     }
 
     protected void assertStatisticsIsNotLogged() {
+        assertStatisticsIsNotLogged(e -> true);
+    }
+
+    protected void assertStatisticsIsNotLogged(Predicate<ILoggingEvent> additionalFilter) {
         List<ILoggingEvent> loggingEvents = mockAppender.list.stream()
                 .filter(e -> e.getLoggerName().equals(StatisticsLogger.class.getCanonicalName()))
+                .filter(additionalFilter)
                 .collect(toList());
         assertThat("No statistics should be logged", loggingEvents, hasSize(0));
     }

@@ -1,0 +1,5 @@
+{
+  "error": "InvalidEncryptedResponse",
+  "description": "Invalid serialized unsecured/JWS/JWE object: Missing part delimiters",
+  "cause": null
+}

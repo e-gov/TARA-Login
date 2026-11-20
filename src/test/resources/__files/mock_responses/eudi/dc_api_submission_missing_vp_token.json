@@ -1,0 +1,4 @@
+{
+  "error": "MissingVpToken",
+  "description": "Expected 'vp_token' to be posted by wallet but was not."
+}

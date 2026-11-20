@@ -14,6 +14,7 @@
     * [Smart-ID auth method](#sid_conf)
     * [ID-card auth method](#esteid_conf)
     * [Eidas auth method](#eidas_conf)
+    * [EUDI wallet auth method](#eudi_conf)
     * [Monitoring](#monitoring_conf)
     * [Legal person attributes](#legalperson_conf)
     * [Security and session management](#session_and_sec_conf)
@@ -94,10 +95,10 @@ Example: to deploy the webapp using embedded Tomcat
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
 | `tara.default-locale` | No | Locale that is used by default. Default `et` |
-| `tara.default-authentication-methods` | No | default authentication methods. Example `ID_CARD, MOBILE_ID, SMART_ID, EIDAS` |
+| `tara.default-authentication-methods` | No | default authentication methods. Example `ID_CARD, MOBILE_ID, SMART_ID, EIDAS, EUDI_WALLET` |
 | `tara.error-report-email` | Yes | E-mail address where users can send error reports. Example `help@example.com` |
 | `tara.auth-flow-timeout` | Yes | Duration till authentication flow timeout. Example `1800s` (30min) |
-| `tara.site-origin` | Yes | Web page's [origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin) (scheme (protocol), hostname (domain), and port) where user's browser accesses TARA service from. Used by Web eID and Smart ID Web2App authenticaton flows. Example: https://example.com |
+| `tara.site-origin` | Yes | Web page's [origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin) (scheme (protocol), hostname (domain), and port) where user's browser accesses TARA service from. Used by Web eID and Smart ID Web2App authenticaton flows, and by EUDI wallet authentication: the same-device callback `${tara.site-origin}/auth/eudi/web2app/callback` and the origin of the Digital Credentials API requests, which must equal the address in the user's browser exactly (see [EUDI wallet auth method](#eudi_conf)). Example: https://example.com |
 | `tara.govsso.self-service-url` | No | URL of the GovSSO end-user self-service page; shown as a link in the login UI. Example `https://enduserselfservice.example.com/` |
 
 
@@ -383,17 +384,102 @@ Table 1.6.2 - Assigning the Level of assurance to authentication method
 | `tara.auth-methods.eidas.relay-state-cache-duration-in-seconds` | No | How long eIDAS SAML relay state entries are kept in the cache. Default `300` |
 | `tara.auth-methods.eidas.script-hash` | No | hash to allow inline javascript for eidas redirect. Default. `sha256-8lDeP0UDwCO6/RhblgeH/ctdBzjVpJxrXizsnIk3cEQ=` |
 
-<a name="legalperson_conf"></a>
-## 1.7 Legal person attributes
+<a name="eudi_conf"></a>
+### 1.7 EUDI wallet auth method
 
-Table 1.7.1 - Enabling legal-person attribute support 
+EUDI wallet authentication uses [OpenID for Verifiable Presentations 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html) with the [OpenID4VC High Assurance Interoperability Profile 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html). The protocol with the wallet is run by the EU reference verifier [eudi-srv-verifier-endpoint](https://github.com/eu-digital-identity-wallet/eudi-srv-verifier-endpoint), called *the verifier* below. The login service talks only to the verifier's backend API; the user's wallet presents a Person Identification Data (PID) credential in ISO/IEC 18013-5 mdoc format.
+
+There are two flows. Each is completed only in the browser session that started the login.
+
+* **Same-device** (`POST /auth/eudi/web2app/init`) - for a wallet app on the device of the browser. TARA shows the verifier's `authorization_request_uri` as a link. The wallet fetches the signed request object from the verifier (`GET /wallet/request.jwt/{requestId}`), posts its encrypted response there (`POST /wallet/direct_post/{requestId}`), and the verifier answers the wallet with the redirect URI `${origin}/auth/eudi/web2app/callback?response_code=...`, in which it has replaced `{RESPONSE_CODE}` with a fresh random response code. The wallet opens it in the browser (usually in a new tab). `GET /auth/eudi/web2app/callback?response_code=...` completes the login only when the browser holds the TARA session cookie of that login and the verifier returns the wallet response for that response code. The verifier compares the response code only when one is sent, so a callback without a well-formed response code fails with `EUDI_CALLBACK_INVALID` without asking the verifier, and the code is always sent. The callback sets `Referrer-Policy: no-referrer`. The page that showed the link polls `GET /auth/eudi/web2app/poll` about once a second while it is visible: the answer is `PENDING` while the login waits, `COMPLETED` once the callback has completed it, and `ENDED` when there is no session (both a failed and a finished login invalidate it) or when the session is that of another login. The page sends the `pollToken` it was rendered with, so a wait page left open in one tab neither reads nor ends a login started later in another tab of the same browser: a poll with a missing or a different token is answered with `ENDED` and leaves the session as it is. The poll never completes a login; it fails it when the verifier's event log reports a rejected wallet response or an expired transaction, or when `presentation-timeout-in-seconds` has passed. A poll that gets no answer (a network error, a request timeout of 25 seconds, or HTTP 408, 502, 503 or 504 that is not TARA's own error) says nothing about the login, so the page keeps polling and shows a general error only after such polls have failed for 60 seconds while the page was visible. TARA's own error, which carries an `incident_nr` and is answered with 502 when the verifier fails, has ended the login and is shown at once.
+* **Digital Credentials API** (`POST /auth/eudi/dc-api/init`) - the only way to use a wallet on another device, and an alternative on a mobile device. The verifier returns a request object signed with its access certificate and bound to the site origin. The page passes it to the browser with `navigator.credentials.get({mediation: 'required', digital: {requests: [{protocol: 'openid4vp-v1-signed', data: {request}}]}})` (OpenID4VP 1.0, Appendix A); the browser lets the user choose a wallet on this device, or on a phone that it reaches with its own proximity-checked cross-device transport. The page posts the wallet's encrypted response to `POST /auth/eudi/dc-api/response` (JSON `{"response": "<JWE>"}`, CSRF header), TARA hands it to the verifier, which decrypts and validates it, reads the wallet response and answers `204`; the page then continues to `/auth/accept`. The wallet never contacts the verifier, so this flow needs none of the verifier's routes to be public. When the user closes the browser's dialog the page lets them try again; any other failure of `navigator.credentials.get()` is reported to `POST /auth/eudi/dc-api/error` and fails the login with `EUDI_DC_API_ERROR`. A wallet error given to the page (`{"error": "<code>"}`) ends the login without calling the verifier. A wallet error inside the encrypted response is decrypted by the verifier, which stores it as the wallet response, so TARA reads it like a presentation and fails the login with it.
+
+`POST /auth/eudi/web2app/cancel` and `POST /auth/eudi/dc-api/cancel` end the login and return to the login page. The verifier has no API to cancel a transaction; it expires there.
+
+The login page decides in the browser which flow to offer: on a mobile device the same-device button, with the Digital Credentials API as a second option when the browser supports it (`DigitalCredential` exists and allows the protocol `openid4vp-v1-signed`); on other devices the Digital Credentials API when the browser supports it, otherwise a text asking the user to open the page on the device where the wallet is installed or to use a web browser that supports digital credentials. A flow that is disabled in the configuration is not offered.
+
+The login service calls the verifier's backend API, always with `Accept: application/json`:
+
+* `POST /ui/presentations/v2` starts a same-device transaction. The body carries a DCQL query for one PID in ISO/IEC 18013-5 mdoc format (`mso_mdoc`, `doctype_value` `eu.europa.ec.eudi.pid.1`) with the data elements `family_name`, `given_name`, `birth_date`, `personal_administrative_number` and `issuing_country` of the namespace `eu.europa.ec.eudi.pid.1`, a nonce of 32 random bytes, `response_mode` `direct_post.jwt`, `jar_mode` `by_reference`, `request_uri_method` `get`, `profile` `haip`, the `authorization_request_scheme`, the client's `registration_certificate` and the redirect URI template `${origin}/auth/eudi/web2app/callback?response_code={RESPONSE_CODE}`. TARA keeps the returned `transaction_id` and `client_id`.
+* `POST /ui/presentations/dc-api` starts a Digital Credentials API transaction with the same DCQL query, a nonce, `origin` and `expected_origins` (the site origin) and `registration_certificate`. The verifier always signs the request object and requires the response encrypted. TARA keeps the returned `transaction_id`; only the signed `request` goes to the page.
+* `POST /ui/presentations/{transactionId}/dc-api` (form field `response`) hands the browser's encrypted response to the verifier; it answers an accepted response with an empty `200`, a rejected one with `400` and its error code.
+* `GET /ui/presentations/{transactionId}/events` is the only place where the verifier reports that it has accepted a wallet response (`Wallet response posted`), rejected one (`Wallet failed to post response`) or let the transaction expire (`Presentation expired`). Reading it changes nothing in the verifier. The same-device poll reads it.
+* `GET /ui/presentations/{transactionId}[?response_code=...]` returns the wallet response: the presentation (`vp_token`) or the OAuth error of the wallet. TARA reads it once per login, with the response code in the same-device flow and without one in the Digital Credentials API flow (whose transactions have no response code).
+
+Request and response bodies of the verifier are never logged: they carry the nonce, the transaction id, the request object and the presented PID. Transaction ids are logged in full, like the session ids of Mobile-ID and Smart-ID, so the logs must be protected like the verifier's backend API; the transaction id is not part of the TARA session that is written to the log, and the nonce is not kept in the session at all. The transaction id is, however, part of the URL path of every call to the verifier (`/ui/presentations/{transactionId}...`), so anything that records the URLs of outgoing requests (APM agents, forward proxies, network captures) records it as well. Of a rejection by the verifier only its error code and the document errors named in its description are logged (e.g. `vp_token is not valid [InvalidIssuerSignature]`). The transaction id is removed from the TARA session once the login is completed.
+
+**Registration certificate.** The verifier presents one access certificate (and one `x509_hash` client identifier) to the wallet for all TARA clients. It puts the Wallet-Relying Party Registration Certificate of the client the user logs in to into every request object (`verifier_info`); the wallet can show from it which service asks for the PID and for what purpose. The certificate is stored per client in the client's metadata (`metadata.oidc_client.eudi_settings.registration_certificate`, a JWS in compact serialization with the header `typ` `rc-wrp+jwt`, managed in the admin service) and sent to the verifier as is with every transaction. A client without one cannot use EUDI wallet authentication: the login fails with `EUDI_CLIENT_NOT_REGISTERED` before the verifier is called. The verifier also refuses a certificate that is not a JWS with that `typ`, with an EC key in `x5c` that verifies its signature, or whose header marks any parameter other than `b64` as critical; that also fails with `EUDI_CLIENT_NOT_REGISTERED`.
+
+**Verification.** The verifier validates a presentation before it accepts it: it decrypts the response with the key of the transaction and checks that the status of the `DeviceResponse` is OK and, for each of its documents, the issuer signature of the mobile security object with the key of the issuer's `x5chain` certificate (EC keys only), that its trust validator trusts the issuer's certificate chain (see PID issuer trust below), the validity period (`validFrom`, `validUntil`), that the document type equals the one in the mobile security object, the digests of the issuer-signed data elements, the device signature with the device key of the mobile security object over the session transcript of the transaction (the nonce, the response encryption key and the verifier's client id and response URI in the same-device flow, the site origin in the Digital Credentials API flow; a device MAC is not accepted), that the document type is classified, and, when the credential has one, its token status list entry. The login service does not verify the presentation again: it only decodes the `DeviceResponse` the verifier returns, with the `dss-mdoc` module of the [DSS library](https://github.com/esig/dss) (a presentation that cannot be decoded fails the login with `EUDI_INTERNAL_ERROR`), so the data elements it reads are as trustworthy as the verifier and the connection to it. The verifier's backend API is not authenticated, so the verifier must be reachable only by the login service (see below). The verifier does not check the answer against the query, so the login service checks that `vp_token` carries exactly one presentation of the requested credential, that it has exactly one document, that its document type is `eu.europa.ec.eudi.pid.1` and that all five data elements are present among the issuer-signed ones of the namespace `eu.europa.ec.eudi.pid.1` as non-blank text strings, `issuing_country` is an ISO 3166-1 alpha-2 code and `birth_date` is an ISO date; otherwise the login fails with `EUDI_PRESENTATION_REJECTED`. Data elements signed only by the device are not read.
+
+The PID is mapped as follows: `idCode` = `personal_administrative_number`, `country` = `issuing_country`, subject = `issuing_country` + `personal_administrative_number` (e.g. `EE47101010033`), `firstName` = `given_name`, `lastName` = `family_name`, `dateOfBirth` = `birth_date`, amr `eudi`, acr = `level-of-assurance`.
+
+A failure is answered with the standard error JSON (non-2xx) and shown on the page. A wallet error `access_denied` fails the login with `EUDI_USER_CANCEL`, any other wallet error with `EUDI_PRESENTATION_REJECTED`. A presentation the verifier rejects fails the login with `EUDI_PRESENTATION_REJECTED`, a Digital Credentials API response it cannot decrypt or no longer accepts with `EUDI_CALLBACK_INVALID`. When the verifier cannot be reached or answers unexpectedly, the login fails with `EUDI_INTERNAL_ERROR`, except that a same-device poll that cannot read the event log leaves the login waiting. In the same-device flow the request object can be fetched only once, so a link preview that fetches the wallet link spoils the transaction; the user cancels and starts again.
+
+EUDI wallet authentication is not offered in the GovSSO flow, nor when the `legalperson` scope is requested.
+
+Table 1.7.1 - Enabling EUDI wallet authentication
+
+| Parameter        | Mandatory | Description, example |
+| :---------------- | :---------- | :----------------|
+| `tara.auth-methods.eudi-wallet.enabled` | No | Enable or disable EUDI wallet authentication method. Default `false` |
+| `tara.auth-methods.eudi-wallet.web2app.enabled` | No | Enable or disable the same-device flow. It needs the verifier's two `/wallet/` routes to be reachable by wallets. Default `true` |
+| `tara.auth-methods.eudi-wallet.dc-api.enabled` | No | Enable or disable the Digital Credentials API flow. At least one of the two flows must be enabled. Default `true` |
+
+Table 1.7.2 - Assigning the Level of assurance to authentication method
+
+| Parameter        | Mandatory | Description, example |
+| :---------------- | :---------- | :----------------|
+| `tara.auth-methods.eudi-wallet.level-of-assurance` | Yes | Level of assurance of this auth method. Allowed values: `HIGH`, `SUBSTANTIAL`, `LOW`. Mandatory when the method is enabled, otherwise the application does not start. Neither the verifier nor the PID carries a level of assurance. Example `HIGH` |
+
+Table 1.7.3 - Integration with the verifier
+
+| Parameter        | Mandatory | Description, example |
+| :---------------- | :---------- | :----------------|
+| `tara.auth-methods.eudi-wallet.verifier-url` | Yes | Base URL of the verifier's backend API. A trailing slash is ignored. Example `http://eudi-verifier:8080` |
+| `tara.auth-methods.eudi-wallet.authorization-request-scheme` | No | Scheme of the wallet link of the same-device flow. Default `openid4vp` |
+| `tara.auth-methods.eudi-wallet.presentation-timeout-in-seconds` | No | Time from starting a transaction until the wallet response must have been obtained, after which the login fails with `EUDI_TIMEOUT`. Must be shorter than `spring.session.timeout` (checked at start-up) and than the verifier's `VERIFIER_MAXAGE`. Default `180` |
+| `tara.auth-methods.eudi-wallet.connection-timeout-milliseconds` | No | Connection timeout of verifier requests. Default `5000` |
+| `tara.auth-methods.eudi-wallet.read-timeout-milliseconds` | No | Read timeout of verifier requests. Default `10000` |
+| `tara.auth-methods.eudi-wallet.max-connections-total` | No | Max connection pool size for verifier requests. Default `50` |
+
+`tara.site-origin` must be `https` (checked at start-up): the verifier accepts only `https` redirect URIs by default (`verifier.allowedRedirectUriSchemes`), and browsers offer the Digital Credentials API only to secure origins. The login service sends its origin (scheme, host and a non-default port, without path or trailing slash) to the verifier as the Digital Credentials API `origin`, which the wallet signs into the presentation (it is part of the session transcript that the device signature covers), so it must be exactly the address the user's browser shows for the login page.
+
+PID issuer trust: the login service does not configure or check which PID issuers are trusted, and it sends no trust anchors (`issuer_chain`) with a transaction, because they would replace the check described here. The verifier asks a trust validator ([eudi-srv-trust-validator](https://github.com/eu-digital-identity-wallet/eudi-srv-trust-validator), `VERIFIER_TRUSTVALIDATOR_SERVICEURL`) about the certificates of the issuer's `x5chain` and accepts the PID only when the answer is that they are trusted; a PID of an issuer that is not trusted fails the login with `EUDI_PRESENTATION_REJECTED`. When the trust validator cannot be reached or fails, the verifier answers the wallet's response with an internal error and records no event: the Digital Credentials API flow then fails with `EUDI_INTERNAL_ERROR` and the same-device flow with `EUDI_TIMEOUT`. **A verifier without a trust validator accepts a PID of any issuer.** The trust validator takes its trust anchors from a list of PID providers (an ETSI TS 119 602 List of Trusted Entities, or an EU List of Trusted Lists). With a List of Trusted Entities it trusts a chain when it leads to a certificate the list names under the PID issuance service type, the signing certificate fits the PID signing certificate profile of ETSI TS 119 412-6 (among others the QcType statement `id-etsi-qct-pid`, a certificate policy and the authority information access extension) and no certificate of the chain is revoked: it fetches the CRL named in the certificate and does not trust a certificate whose revocation status it cannot determine.
+
+Timeouts: `presentation-timeout-in-seconds` < `VERIFIER_MAXAGE` (after which the verifier no longer accepts a wallet response for the transaction) and `presentation-timeout-in-seconds` < `spring.session.timeout` (otherwise the TARA session expires first, and the login ends without an error and without a failure record in the statistics log). The verifier's packaged `VERIFIER_MAXAGE` is more than four days, so it must always be set, e.g. `PT5M` with the default `presentation-timeout-in-seconds` of 180 and `spring.session.timeout` of 300 seconds.
+
+Table 1.7.4 - Verifier configuration the login service relies on
+
+| Verifier environment variable | Value, reason |
+| :---------------- | :----------------|
+| `VERIFIER_PUBLICURL` | The https URL under which wallets reach the verifier's `/wallet/request.jwt/` and `/wallet/direct_post/` routes (same-device flow) |
+| `VERIFIER_CLIENTIDPREFIX` | `x509_hash`, required by the Digital Credentials API flow and by the `haip` profile |
+| `VERIFIER_ORIGINALCLIENTID` | base64url (no padding) of the SHA-256 of the DER encoding of the access certificate; the verifier does not compute it and does not start when it differs |
+| `VERIFIER_ACCESS_CERTIFICATE_KEYSTORE`, `..._KEYSTORE_TYPE`, `..._KEYSTORE_PASSWORD`, `..._ALIAS`, `..._PASSWORD`, `..._SIGNING_ALGORITHM` | The access certificate (not self-signed) and its key, which sign the request object. The keystore location needs the `file:` prefix. The signing algorithm has no default and must fit the key, e.g. `ES256` for a P-256 key |
+| `VERIFIER_INTENDEDUSES` | Empty: the login service sends each client's registration certificate with the transaction. The verifier does not start without this variable |
+| `VERIFIER_MAXAGE` | Time-out of a transaction without an accepted wallet response, see Timeouts above. Example `PT5M` |
+| `VERIFIER_PRESENTATIONS_CLEANUP_MAXAGE` | How long the verifier keeps a transaction, its wallet response and its event log, which contain the presented PID, in memory. Example `PT10M` |
+| `VERIFIER_ATTESTATIONCLASSIFICATIONS_PID_DOCTYPES` | `eu.europa.ec.eudi.pid.1`. The verifier rejects every credential whose type is not classified; for an mdoc it then answers with an internal error instead of a rejection. The classification also tells the verifier to ask the trust validator about the document's issuer as a PID issuer |
+| `VERIFIER_TRUSTVALIDATOR_SERVICEURL` | URL of the trust validator's `/trust` endpoint, see PID issuer trust above. Without it the verifier accepts a PID of any issuer. Example `http://eudi-trust-validator:8080/trust` |
+| `VERIFIER_VALIDATION_STATUSCHECK_ENABLED` | `true` (the default): the verifier fetches the token status list named in the credential and rejects the presentation when the list is unreachable, so the verifier needs outbound access to the PID issuer's status list host |
+| `JAVA_TOOL_OPTIONS` | e.g. `-XX:MaxDirectMemorySize=256M`; the container image limits direct memory to 10 MB, which runs out after a few transactions on hosts with many CPUs |
+
+The verifier keeps transactions in memory only (a restart fails logins in progress with `EUDI_INTERNAL_ERROR`) and must run as a single instance. Its backend API is not authenticated and listens on the same port as its wallet routes: only `GET /wallet/request.jwt/*` and `POST /wallet/direct_post/*` may be reachable from the internet (and only for the same-device flow), while `/ui/**`, `/utilities/**`, `/actuator/**`, `/swagger-ui`, `/public/**`, `/webjars/**`, `/` and every other `/wallet/` path must be reachable only by the login service and operators. Anyone who can reach `/ui/**` can read a wallet response by its transaction id. The verifier logs presented credentials, nonces and response codes.
+
+The trust validator decides which PID issuers TARA trusts, so it and its list of PID providers need the same protection: its API is not authenticated and must be reachable only by the verifier, and it does not verify the signature of a List of Trusted Entities, so the list must come from a location that only its publisher can change. It needs outbound access to the list and to the CRL hosts of the PID issuers. It is configured with `TRUST_VALIDATOR_TRUST_SOURCES_PID_PROVIDERS_LOTE_LOCATION` (the list's URL), `..._LOTE_ISSUANCE_SERVICE` (`http://uri.etsi.org/19602/SvcType/PID/Issuance`) and `..._LOTE_REVOCATION_SERVICE`, the mandatory cache directories `TRUST_VALIDATOR_LOTE_FILE_CACHE_LOCATION` and `TRUST_VALIDATOR_DSS_FILE_CACHE_LOCATION`, and `TRUST_VALIDATOR_ENABLE_CERTIFICATE_REVOCATION_CHECK` (default `true`).
+
+<a name="legalperson_conf"></a>
+## 1.8 Legal person attributes
+
+Table 1.8.1 - Enabling legal-person attribute support 
 
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
 | `tara.legal-person-authentication.enabled` | No | Enables or disables the legalperson attribute support and endpoints. Defaults to `true` if not specified.  |
 
 
-Table 1.7.2 - Integration with the Estonian business registry
+Table 1.8.2 - Integration with the Estonian business registry
 
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
@@ -411,22 +497,22 @@ Table 1.7.2 - Integration with the Estonian business registry
 | `tara.legal-person-authentication.esindus-v2-allowed-types` | No | List of legal person types in arireg.esindus_v2 service response that are considered valid for authentication. Defaults to `TÜ,UÜ, OÜ,AS,TÜH,SA,MTÜ` if not specified.  |
 
 <a name="monitoring_conf"></a>
-## 1.8 Monitoring
+## 1.9 Monitoring
 
 The webapp uses `Spring Boot Actuator` to enable endpoints for monitoring support. To customize Monitoring, Metrics, Auditing and more, see [Spring Boot Actuator documentation](https://docs.spring.io/spring-boot/docs/current/reference/html/production-ready-features.html#production-ready).
 For configuring readiness and liveness probes, see [Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Table 1.8.1 - Health endpoint configuration
+Table 1.9.1 - Health endpoint configuration
 
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
 | `tara.health-endpoint.expiration-warning-period-in-days` | No | Number of days before a truststore certificate's expiry at which the truststore health indicator starts reporting a warning. Default `30` |
 
 <a name="session_and_sec_conf"></a>
-## 1.9 Security and session management
+## 1.10 Security and session management
 
 <a name="ignite_conf"></a>
-### 1.9.1 Ignite configuration
+### 1.10.1 Ignite configuration
 
 Ignite is used for storing user’s session information.
 
@@ -470,7 +556,7 @@ with more than one replica should set at least `tara.ignite.session-cache.backup
 * `backups: 1` roughly doubles the memory needed for the cache.
 
 <a name="sec_conf"></a>
-## 1.10 Security and Session management
+## 1.11 Security and Session management
 
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
@@ -478,7 +564,7 @@ with more than one replica should set at least `tara.ignite.session-cache.backup
 | `tara.content-security-policy` | No | Content security policy. Default value `connect-src 'self'; default-src 'none'; font-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; block-all-mixed-content` |
 
 <a name="logging_conf"></a>
-## 1.11 Logging configuration
+## 1.12 Logging configuration
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
 | `tara.masked_field_names` | No | Comma separated field names to mask when structurally logging objects. Default value `session_id` |
@@ -506,9 +592,9 @@ ${LOG_HOME}/TaraLoginServiceStatistics.%d{yyyy-MM-dd,GMT}.log
 Statistic logs contain authentication end results with states AUTHENTICATION_SUCCESS, AUTHENTICATION_FAILED or AUTHENTICATION_CANCELED. 
 
 <a name="alerts_conf"></a>
-## 1.12 Alerts config
+## 1.13 Alerts config
 
-Table 1.12.1 - Alerts service configuration parameters 
+Table 1.13.1 - Alerts service configuration parameters 
 
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|
@@ -520,7 +606,7 @@ Table 1.12.1 - Alerts service configuration parameters
 | `tara.alerts.alerts-cache-duration-in-seconds` | No | How long alerts request results are kept in cache, in case next refresh fails. Default. `86400` |
 | `tara.alerts.smart-id-info-alert-enabled` | No | Show a built-in informational alert in the UI specifically for Smart-ID. Default `false` |
 
-Table 1.12.2 - Static alert configuration parameters
+Table 1.13.2 - Static alert configuration parameters
 
 | Parameter        | Mandatory | Description, example |
 | :---------------- | :---------- | :----------------|

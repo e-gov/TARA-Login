@@ -1,0 +1,4 @@
+{
+  "error": "UnexpectedResponseMode",
+  "description": "Wallet expected to respond with DcApiJwt but responded with DcApi"
+}

@@ -1,0 +1,4 @@
+{
+  "error": "PresentationNotInExpectedState",
+  "description": "The referenced presentation transaction is not in state to accept wallet response."
+}

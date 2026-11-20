@@ -4,6 +4,7 @@ import ee.ria.taraauthserver.alerts.AlertsScheduler;
 import ee.ria.taraauthserver.config.properties.AlertsConfigurationProperties;
 import ee.ria.taraauthserver.config.properties.AlertsConfigurationProperties.Alert;
 import ee.ria.taraauthserver.config.properties.AuthConfigurationProperties;
+import ee.ria.taraauthserver.config.properties.AuthConfigurationProperties.EudiConfigurationProperties;
 import ee.ria.taraauthserver.config.properties.AuthenticationType;
 import ee.ria.taraauthserver.config.properties.EidasConfigurationProperties;
 import ee.ria.taraauthserver.config.properties.SPType;
@@ -39,6 +40,9 @@ public class ThymeleafSupport {
 
     @Autowired(required = false)
     private SmartIdConfigurationProperties smartIdConfigurationProperties;
+
+    @Autowired(required = false)
+    private EudiConfigurationProperties eudiConfigurationProperties;
 
     @Autowired
     private AlertsConfigurationProperties alertsConfigurationProperties;
@@ -176,14 +180,20 @@ public class ThymeleafSupport {
     }
 
     public EnabledAuthMethods getEnabledAuthMethods() {
+        boolean eudiWallet = isAuthMethodAllowed(AuthenticationType.EUDI_WALLET);
         return new EnabledAuthMethods(
                 isAuthMethodAllowed(AuthenticationType.ID_CARD),
                 isAuthMethodAllowed(AuthenticationType.MOBILE_ID),
                 isAuthMethodAllowed(AuthenticationType.SMART_ID),
                 isAuthMethodAllowed(AuthenticationType.EIDAS),
+                eudiWallet,
                 new EnabledAuthMethods.SmartIdFlows(
                         isSidWeb2AppEnabled(),
                         isSidQrCodeEnabled()
+                ),
+                new EnabledAuthMethods.EudiWalletFlows(
+                        eudiWallet && eudiConfigurationProperties.getWeb2app().isEnabled(),
+                        eudiWallet && eudiConfigurationProperties.getDcApi().isEnabled()
                 )
         );
     }
@@ -193,11 +203,18 @@ public class ThymeleafSupport {
         boolean mobileId,
         boolean smartId,
         boolean eidas,
-        SmartIdFlows smartIdFlows
+        boolean eudiWallet,
+        SmartIdFlows smartIdFlows,
+        EudiWalletFlows eudiWalletFlows
     ) {
         public record SmartIdFlows (
            boolean web2app,
            boolean qrCode
+        ) {}
+
+        public record EudiWalletFlows (
+           boolean web2app,
+           boolean dcApi
         ) {}
     }
 

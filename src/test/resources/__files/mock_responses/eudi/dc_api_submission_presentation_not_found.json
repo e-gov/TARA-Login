@@ -1,0 +1,4 @@
+{
+  "error": "PresentationNotFound",
+  "description": "The referenced presentation transaction does not exist or has expired."
+}

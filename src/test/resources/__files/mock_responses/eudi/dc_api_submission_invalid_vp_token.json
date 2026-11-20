@@ -1,0 +1,4 @@
+{
+  "error": "InvalidVpToken",
+  "description": "DeviceResponse contains invalid documents: Document at index '0' with docType 'eu.europa.ec.eudi.pid.1' contains the following errors: 'InvalidDeviceSignature'"
+}

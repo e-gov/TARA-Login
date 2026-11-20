@@ -30,6 +30,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -93,6 +94,14 @@ public class TaraSession implements Serializable {
     @Setter(AccessLevel.NONE)
     private SmartIdQrCodeSession smartIdQrCodeSession;
     private FlowType smartIdFlowType;
+    private EudiFlow eudiFlowType;
+    private EudiSession eudiSession;
+    /**
+     * Ties the status polls of a same-device wait page to the login that rendered the page, so that a page left open
+     * does not act on a later login of the same browser. Outlives {@link #eudiSession}: the page is told that its login
+     * was completed. Not a credential, it is only compared together with the session cookie.
+     */
+    private String eudiWeb2AppPollToken;
     private Instant authFlowStartTime;
     @Setter(AccessLevel.NONE)
     private Instant authFlowEndTime;
@@ -194,6 +203,43 @@ public class TaraSession implements Serializable {
     @RequiredArgsConstructor
     public static class EidasAuthenticationResult extends AuthenticationResult {
         private String relayState;
+    }
+
+    public static class EudiAuthenticationResult extends AuthenticationResult {
+    }
+
+    /**
+     * A transaction of the EUDI wallet verifier. Plain JDK values only: the whole {@link TaraSession} is
+     * binary-marshalled by Ignite.
+     */
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class EudiSession implements Serializable {
+
+        /**
+         * Identifies the transaction to the verifier and is the only credential needed to read the wallet response, so it
+         * never leaves the server. Kept out of {@code toString()} and out of the JSON
+         * serialisation of the session in the log.
+         */
+        @ToString.Exclude
+        @JsonIgnore
+        private String transactionId;
+    }
+
+    /**
+     * How the wallet is reached.
+     */
+    public enum EudiFlow {
+        /**
+         * The wallet runs on the device of the browser, is opened by a link and returns to the browser by redirect.
+         */
+        WEB2APP,
+        /**
+         * The browser's Digital Credentials API passes the request to a wallet the user chooses, on this device or on
+         * another one, and returns the wallet's response to the page.
+         */
+        DC_API
     }
 
     @Data
@@ -318,6 +364,17 @@ public class TaraSession implements Serializable {
                     .map(MetaData::getOidcClient);
         }
 
+        /**
+         * @return the client's EUDI wallet registration certificate, empty when it is not set or blank
+         */
+        @JsonIgnore
+        public Optional<String> getEudiRegistrationCertificate() {
+            return getOidcClient()
+                    .map(OidcClient::getEudiSettings)
+                    .map(EudiSettings::getRegistrationCertificate)
+                    .filter(registrationCertificate -> !registrationCertificate.isBlank());
+        }
+
         @JsonIgnore
         public Optional<Institution> getInstitution() {
             return getOidcClient()
@@ -336,6 +393,7 @@ public class TaraSession implements Serializable {
             List<AuthenticationType> allowedAuthenticationMethodsList = requestedAuthMethods.stream()
                     .filter(method -> isAuthenticationMethodEnabled(method, taraProperties))
                     .filter(authMethod -> isAuthenticationMethodAllowedByLoa(authMethod, taraProperties, requestAcr))
+                    .filter(this::isAuthenticationMethodAllowedByLegalPersonScope)
                     .collect(toList());
 
             log.debug("List of authentication methods to display on login page: {}",
@@ -429,6 +487,10 @@ public class TaraSession implements Serializable {
             List<AuthenticationType> allowedAuthenticationTypes = new ArrayList<>();
             List<String> allowedScopes = of(client.getScope().split(" "));
             for (AuthenticationType authType : taraProperties.getDefaultAuthenticationMethods()) {
+                // A disabled method is not offered whatever the client is allowed, so there is nothing to warn about.
+                if (!isAuthenticationMethodEnabled(authType, taraProperties)) {
+                    continue;
+                }
                 if (allowedScopes.contains(authType.getScope().getFormalName())) {
                     allowedAuthenticationTypes.add(authType);
                 } else {
@@ -457,6 +519,12 @@ public class TaraSession implements Serializable {
                 allowedRequestedScopes.add(taraScope);
             }
             return allowedRequestedScopes;
+        }
+
+        // Legal person attributes are not supported with EUDI wallet authentication yet
+        private boolean isAuthenticationMethodAllowedByLegalPersonScope(AuthenticationType authMethod) {
+            return authMethod != AuthenticationType.EUDI_WALLET
+                    || !requestedScopes.contains(TaraScope.LEGALPERSON.getFormalName());
         }
 
         // `LoginRequestInfo` should probably not have to deal with validating authentication methods
@@ -576,6 +644,8 @@ public class TaraSession implements Serializable {
         private SmartIdSettings smartIdSettings;
         @JsonProperty("mid_settings")
         private MidSettings midSettings;
+        @JsonProperty("eudi_settings")
+        private EudiSettings eudiSettings;
         @JsonProperty("logo")
         private String logo;
 
@@ -615,6 +685,22 @@ public class TaraSession implements Serializable {
         public Optional<RelyingParty> getRelyingParty() {
             return RelyingParty.of(relyingPartyName, relyingPartyUuid);
         }
+    }
+
+    /**
+     * The verifier presents one access certificate to the wallet for all TARA clients, and puts the registration
+     * certificate of the client the user logs in to into every request: the wallet shows from it which service asks for
+     * the PID and for what purpose. A client allowed the {@code eudi} scope without a registration certificate cannot
+     * use EUDI wallet authentication ({@code EUDI_CLIENT_NOT_REGISTERED}).
+     */
+    @Data
+    public static class EudiSettings implements Serializable {
+        /**
+         * Wallet-Relying Party Registration Certificate: a JWS in compact serialization with the header {@code typ}
+         * {@code rc-wrp+jwt}, sent to the verifier as is.
+         */
+        @JsonProperty("registration_certificate")
+        private String registrationCertificate;
     }
 
     @Data
@@ -688,6 +774,15 @@ public class TaraSession implements Serializable {
             return loginRequestInfo.getClient();
         }
         return null;
+    }
+
+    /**
+     * Read from the TARA client only: EUDI wallet authentication is not offered in the GovSSO flow.
+     */
+    @JsonIgnore
+    public Optional<String> getEudiRegistrationCertificate() {
+        return Optional.ofNullable(getLoginRequestInfo())
+                .flatMap(LoginRequestInfo::getEudiRegistrationCertificate);
     }
 
     @JsonIgnore

@@ -1,0 +1,4 @@
+{
+  "error": "invalid_request",
+  "error_description": "The wallet does not support the requested credential format"
+}

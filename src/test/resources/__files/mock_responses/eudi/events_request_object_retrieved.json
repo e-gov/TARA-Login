@@ -1,0 +1,26 @@
+{
+  "transaction_id": "raumfdHmikzO7V92ea2qxDhSgYLFVoRRDRgUNAcOo_t3XY0XUK3WiKyCCp_dw4sLz6W3QNTD1ncbjqWUvdDNIg",
+  "last_updated": 1735689604000,
+  "events": [
+    {
+      "timestamp": 1735689600000,
+      "event": "Transaction initialized",
+      "actor": "Verifier",
+      "response": {
+        "transaction_id": "raumfdHmikzO7V92ea2qxDhSgYLFVoRRDRgUNAcOo_t3XY0XUK3WiKyCCp_dw4sLz6W3QNTD1ncbjqWUvdDNIg",
+        "client_id": "x509_hash:Il9uI7CNhNkEFvmEHUgfaQYBVmwE9Scz_ls9cn4Bm58",
+        "request": null,
+        "request_uri": "https://tara.localhost:15443/wallet/request.jwt/AlcgJQjiyv_NPASMjfHM40pcxnNwgjnMxfQPQ6CDGJxHuKFE7J147crhd_26PLzFnQc3uVB0nDIX26cFD5ZQ4w",
+        "request_uri_method": "get",
+        "authorization_request_uri": "openid4vp://?client_id=x509_hash%3AIl9uI7CNhNkEFvmEHUgfaQYBVmwE9Scz_ls9cn4Bm58&request_uri=https%3A%2F%2Ftara.localhost%3A15443%2Fwallet%2Frequest.jwt%2FAlcgJQjiyv_NPASMjfHM40pcxnNwgjnMxfQPQ6CDGJxHuKFE7J147crhd_26PLzFnQc3uVB0nDIX26cFD5ZQ4w&request_uri_method=get"
+      },
+      "profile": "haip"
+    },
+    {
+      "timestamp": 1735689604000,
+      "event": "Request object retrieved",
+      "actor": "Wallet",
+      "jwt": "eyJ4NWMiOlsiTUlJQi4uLiJdLCJ0eXAiOiJvYXV0aC1hdXRoei1yZXErand0IiwiYWxnIjoiRVMyNTYifQ.eyJyZXNwb25zZV91cmkiOiJodHRwczovL3RhcmEubG9jYWxob3N0OjE1NDQzL3dhbGxldC9kaXJlY3RfcG9zdCJ9.c2lnbmF0dXJl"
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.retry.RetryConfig;
 import jakarta.annotation.PostConstruct;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -17,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.Assert;
 import org.springframework.validation.annotation.Validated;
@@ -26,6 +28,7 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -63,6 +66,11 @@ public class AuthConfigurationProperties {
 
     @NotNull
     private Duration authFlowTimeout;
+
+    @AssertTrue(message = "tara.site-origin must be in lower case")
+    private boolean isSiteOriginLowerCase() {
+        return siteOrigin == null || siteOrigin.toString().equals(siteOrigin.toString().toLowerCase(Locale.ROOT));
+    }
 
     @Value("${tara.masked_field_names:session_id}")
     public void setMaskedFieldNames(Set<String> maskedFieldNames) {
@@ -230,6 +238,78 @@ public class AuthConfigurationProperties {
         @PostConstruct
         public void logConfiguration() {
             log.info(append("tara.conf.auth-methods.id-card", this), "Using id-card configuration");
+        }
+    }
+
+    /**
+     * EUDI wallet authentication through the EU reference verifier (eudi-srv-verifier-endpoint), which talks OpenID4VP to
+     * the wallet. The verifier is configured with the access certificate, client identifier and credential classification
+     * of the whole TARA instance; everything that is decided per transaction is sent from here.
+     */
+    @Data
+    @Validated
+    @EqualsAndHashCode(callSuper = true)
+    @ConfigurationProperties(prefix = "tara.auth-methods.eudi-wallet")
+    @ConditionalOnProperty(value = "tara.auth-methods.eudi-wallet.enabled")
+    public static class EudiConfigurationProperties extends AuthMethodProperties {
+
+        /**
+         * Base URL of the verifier's backend API (its {@code /ui/presentations} routes).
+         */
+        @NotBlank
+        private String verifierUrl;
+
+        /**
+         * Scheme of the authorization request URI opened by the wallet link of the same-device flow.
+         */
+        @NotBlank
+        @Pattern(regexp = "^[A-Za-z][A-Za-z0-9+.-]*$")
+        private String authorizationRequestScheme = "openid4vp";
+
+        /**
+         * Time from starting a transaction until the wallet response must have been obtained. Must be shorter than the
+         * verifier's {@code verifier.maxAge}, after which the verifier no longer accepts a wallet response, and shorter
+         * than {@code spring.session.timeout}.
+         */
+        @Positive
+        private int presentationTimeoutInSeconds = 180;
+
+        @NotNull
+        @Valid
+        private Flow web2app = new Flow();
+
+        @NotNull
+        @Valid
+        private Flow dcApi = new Flow();
+
+        @Positive
+        private int connectionTimeoutMilliseconds = 5000;
+
+        @Positive
+        private int readTimeoutMilliseconds = 10000;
+
+        @Positive
+        private int maxConnectionsTotal = 50;
+
+        public Duration getPresentationTimeout() {
+            return Duration.ofSeconds(presentationTimeoutInSeconds);
+        }
+
+        @PostConstruct
+        public void validateConfiguration() {
+            Assert.notNull(getLevelOfAssurance(), "EUDI wallet level of assurance must be configured");
+            Assert.isTrue(web2app.isEnabled() || dcApi.isEnabled(),
+                    "If EUDI wallet is enabled, then at least one of the EUDI wallet authentication flows must be enabled: 'web2app' or 'dc-api'");
+            log.info(append("tara.conf.auth-methods.eudi-wallet.verifier_url", verifierUrl)
+                            .and(append("tara.conf.auth-methods.eudi-wallet.web2app_enabled", web2app.isEnabled()))
+                            .and(append("tara.conf.auth-methods.eudi-wallet.dc_api_enabled", dcApi.isEnabled())),
+                    "Using EUDI wallet configuration");
+        }
+
+        @Data
+        public static class Flow {
+
+            private boolean enabled = true;
         }
     }
 

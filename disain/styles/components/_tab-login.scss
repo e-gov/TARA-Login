@@ -203,6 +203,7 @@
       }
     }
   }
+  &__eudi-card,
   &__qr-code-card {
     @media (min-width: $breakpoint-mobile + 1) {
       margin-right: 150px;
