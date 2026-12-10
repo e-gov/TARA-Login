@@ -239,4 +239,6 @@ tara:
 server:
   forward-headers-strategy: NATIVE
   tomcat:
+    # Tomcat 11.0.27+ fails requests with more than 10 locales in Accept-Language header (default maxLocaleCount).
+    max-locale-count: -1
     use-relative-redirects: true

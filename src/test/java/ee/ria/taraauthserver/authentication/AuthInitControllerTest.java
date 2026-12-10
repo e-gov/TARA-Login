@@ -266,6 +266,32 @@ class AuthInitControllerTest extends BaseTest {
         assertStatisticsIsNotLogged();
     }
 
+    @Test
+    @Tag(value = "AUTH_INIT_GET_OIDC_REQUEST")
+    void authInit_Ok_WhenAcceptLanguageHeaderContainsManyLocales() {
+        wireMockServer.stubFor(get(urlEqualTo("/admin/oauth2/auth/requests/login?login_challenge=" + TEST_LOGIN_CHALLENGE))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json; charset=UTF-8")
+                        .withBodyFile("mock_responses/oidc/mock_response-ok_ui_locales-not-set.json")));
+
+        // Tomcat rejects Accept-Language headers with more than 10 locales by default (maxLocaleCount).
+        String sessionId = given()
+                .param("login_challenge", TEST_LOGIN_CHALLENGE)
+                .header(HttpHeaders.ACCEPT_LANGUAGE, "et-EE,et;q=0.9,en-US;q=0.8,en;q=0.7,ru-RU;q=0.6,ru;q=0.5,fi-FI;q=0.4,fi;q=0.3,de-DE;q=0.2,de;q=0.1,fr;q=0.1,sv;q=0.1")
+                .when()
+                .get("/auth/init")
+                .then()
+                .assertThat()
+                .statusCode(200)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")
+                .cookie(TARA_SESSION_COOKIE_NAME, matchesPattern("[A-Za-z0-9,-]{36,36}"))
+                .extract().cookie(TARA_SESSION_COOKIE_NAME);
+
+        TaraSession taraSession = sessionRepository.findById(sessionId).getAttribute(TARA_SESSION);
+        assertEquals(TaraAuthenticationState.INIT_AUTH_PROCESS, taraSession.getState());
+        assertEquals(TEST_LOGIN_CHALLENGE, taraSession.getLoginRequestInfo().getChallenge());
+    }
 
     @SneakyThrows
     @Test
