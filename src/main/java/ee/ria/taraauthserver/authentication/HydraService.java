@@ -35,10 +35,11 @@ public class HydraService {
 
     requestLogger.logRequest(url, HttpMethod.PUT, requestBody);
     var response = hydraRestTemplate.exchange(
-        url,
+        configurationProperties.getHydraService().getRejectLoginUrl() + "?login_challenge={login_challenge}",
         HttpMethod.PUT,
         new HttpEntity<>(requestBody),
-        Map.class);
+        Map.class,
+        taraSession.getLoginRequestInfo().getChallenge());
     requestLogger.logResponse(response);
 
     var responseBody = response.getBody();

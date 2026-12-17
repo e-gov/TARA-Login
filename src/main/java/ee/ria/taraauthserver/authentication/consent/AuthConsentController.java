@@ -103,11 +103,12 @@ public class AuthConsentController {
 
         requestLogger.logRequest(url, HttpMethod.PUT, acceptConsentRequest);
         var response = hydraRestTemplate.exchange(
-                url,
+                authConfigurationProperties.getHydraService().getAcceptConsentUrl() + "?consent_challenge={consent_challenge}",
                 HttpMethod.PUT,
                 new HttpEntity<>(acceptConsentRequest),
                 new ParameterizedTypeReference<Map<String, String>>() {
-                });
+                },
+                consentChallenge);
         requestLogger.logResponse(response);
 
         if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null && response.getBody().get(REDIRECT_URL) != null) {

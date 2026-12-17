@@ -174,10 +174,11 @@ public class AuthInitController {
 
             requestLogger.logRequest(url, HttpMethod.GET);
             var response = hydraRestTemplate.exchange(
-                    url,
+                    taraProperties.getHydraService().getLoginUrl() + "?login_challenge={login_challenge}",
                     HttpMethod.GET,
                     null,
-                    TaraSession.LoginRequestInfo.class);
+                    TaraSession.LoginRequestInfo.class,
+                    loginChallenge);
             requestLogger.logResponse(response);
 
             validateResponse(response.getBody(), loginChallenge);

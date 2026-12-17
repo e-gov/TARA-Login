@@ -77,10 +77,11 @@ class AuthAcceptController {
 
         requestLogger.logRequest(url, HttpMethod.PUT, requestBody);
         var response = hydraRestTemplate.exchange(
-                url,
+                authConfigurationProperties.getHydraService().getAcceptLoginUrl() + "?login_challenge={login_challenge}",
                 HttpMethod.PUT,
                 new HttpEntity<>(requestBody),
-                LoginAcceptResponseBody.class);
+                LoginAcceptResponseBody.class,
+                loginRequestInfo.getChallenge());
         requestLogger.logResponse(response);
 
         if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null && response.getBody().getRedirectUrl() != null) {

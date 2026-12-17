@@ -59,31 +59,33 @@ public class AuthConsentConfirmController {
 
     @NotNull
     private RedirectView rejectConsent(TaraSession taraSession) {
-        String requestUrl = authConfigurationProperties.getHydraService().getRejectConsentUrl() + "?consent_challenge=" + taraSession.getConsentChallenge();
+        String hydraUrl = authConfigurationProperties.getHydraService().getRejectConsentUrl();
         Map<String, String> requestParams = new HashMap<>();
         requestParams.put("error", "user_cancel");
         requestParams.put("error_debug", "Consent not given. User canceled the authentication process.");
         requestParams.put("error_description", "Consent not given. User canceled the authentication process.");
-        return getRedirectView(taraSession, CONSENT_NOT_GIVEN, requestUrl, requestParams);
+        return getRedirectView(taraSession, CONSENT_NOT_GIVEN, hydraUrl, requestParams);
     }
 
     @NotNull
     private RedirectView acceptConsent(TaraSession taraSession) {
-        String requestUrl = authConfigurationProperties.getHydraService().getAcceptConsentUrl() + "?consent_challenge=" + taraSession.getConsentChallenge();
+        String hydraUrl = authConfigurationProperties.getHydraService().getAcceptConsentUrl();
         AcceptConsentRequest acceptConsentRequest = AcceptConsentRequest.buildWithTaraSession(taraSession);
-        return getRedirectView(taraSession, CONSENT_GIVEN, requestUrl, acceptConsentRequest);
+        return getRedirectView(taraSession, CONSENT_GIVEN, hydraUrl, acceptConsentRequest);
     }
 
     @NotNull
-    private RedirectView getRedirectView(TaraSession taraSession, TaraAuthenticationState taraSessionState, String requestUrl, Object requestBody) {
+    private RedirectView getRedirectView(TaraSession taraSession, TaraAuthenticationState taraSessionState, String hydraUrl, Object requestBody) {
+        String requestUrl = hydraUrl + "?consent_challenge=" + taraSession.getConsentChallenge();
 
         requestLogger.logRequest(requestUrl, HttpMethod.PUT, requestBody);
         var response = hydraRestTemplate.exchange(
-                requestUrl,
+                hydraUrl + "?consent_challenge={consent_challenge}",
                 HttpMethod.PUT,
                 new HttpEntity<>(requestBody),
                 new ParameterizedTypeReference<Map<String, String>>() {
-                });
+                },
+                taraSession.getConsentChallenge());
         requestLogger.logResponse(response);
 
         if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null && response.getBody().get(REDIRECT_TO) != null) {
