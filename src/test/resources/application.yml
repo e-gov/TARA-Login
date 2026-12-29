@@ -130,6 +130,7 @@ tara:
             first-fallback-server:
               url: http://localhost:9876/ocsp/fallback
               nonce-enabled: true
+              enabled-for-eidas-proxy: false
       filter-for-eidas-proxy:
         client-id: dev-local-specificproxyservice
         allowed-policy-oids:

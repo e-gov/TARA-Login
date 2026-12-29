@@ -155,8 +155,7 @@ public class IDCardConfiguration {
                             validatorType
                     );
 
-            OcspServiceProvider ocspServiceProvider = new OcspServiceProvider(
-                    null,
+            OcspServiceProvider ocspServiceProvider = new OptionalFallbackOcspServiceProvider(
                     aiaOcspServiceConfiguration,
                     fallbackOcspServiceConfigurations
             );

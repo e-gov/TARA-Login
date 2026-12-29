@@ -1156,6 +1156,77 @@ class IdCardLoginControllerTest extends BaseTest {
 
     @Test
     @Tag(value = "ESTEID_LOGIN_ENDPOINT")
+    @Tag(value = "OCSP_RESPONSE_STATUS_HANDLING")
+    void handleRequest_eidasProxyClientWithoutFallbackOcspService_Success() {
+        filterForEidasProxy.setClientId("openIdDemo");
+        filterForEidasProxy.setAllowedPolicyOids(Set.of("1.3.6.1.4.1.51361.1.2.1"));
+        setupMockOcspResponseForSingleTest(CA_DN, CertificateStatus.GOOD, "/esteid2018");
+
+        given()
+                .body(createRequestBody())
+                .filter(buildDefaultSessionFilter())
+                .header("Content-Type", APPLICATION_JSON_VALUE)
+                .when()
+                .post("/auth/id/login")
+                .then()
+                .assertThat()
+                .statusCode(200)
+                .body("status", equalTo("COMPLETED"));
+
+        ocspWireMockServer.verify(1, WireMock.postRequestedFor(urlEqualTo("/esteid2018")));
+        ocspWireMockServer.verify(0, WireMock.postRequestedFor(urlEqualTo("/ocsp/fallback")));
+    }
+
+    @Test
+    @Tag(value = "ESTEID_LOGIN_ENDPOINT")
+    @Tag(value = "OCSP_RESPONSE_STATUS_HANDLING")
+    void handleRequest_eidasProxyClientWithoutFallbackOcspService_RevokedCertificate_Fails() {
+        filterForEidasProxy.setClientId("openIdDemo");
+        filterForEidasProxy.setAllowedPolicyOids(Set.of("1.3.6.1.4.1.51361.1.2.1"));
+        setupMockOcspResponseForSingleTest(CA_DN, new RevokedStatus(new Date(), CRLReason.unspecified), "/esteid2018");
+
+        given()
+                .body(createRequestBody())
+                .filter(buildDefaultSessionFilter())
+                .header("Content-Type", APPLICATION_JSON_VALUE)
+                .when()
+                .post("/auth/id/login")
+                .then()
+                .assertThat()
+                .statusCode(400)
+                .body("message", equalTo("ID-kaardi sertifikaadid on peatatud või tühistatud. Palun pöörduge Politsei- ja Piirivalveameti teenindusse."));
+
+        ocspWireMockServer.verify(1, WireMock.postRequestedFor(urlEqualTo("/esteid2018")));
+        ocspWireMockServer.verify(0, WireMock.postRequestedFor(urlEqualTo("/ocsp/fallback")));
+    }
+
+    @Test
+    @Tag(value = "ESTEID_LOGIN_ENDPOINT")
+    @Tag(value = "OCSP_RESPONSE_STATUS_HANDLING")
+    void handleRequest_eidasProxyClientWithoutFallbackOcspService_OcspServiceNotAvailable_Fails() {
+        filterForEidasProxy.setClientId("openIdDemo");
+        filterForEidasProxy.setAllowedPolicyOids(Set.of("1.3.6.1.4.1.51361.1.2.1"));
+        ocspWireMockServer.stubFor(WireMock.post(urlEqualTo("/esteid2018"))
+                .willReturn(aResponse()
+                        .withStatus(502)));
+
+        given()
+                .body(createRequestBody())
+                .filter(buildDefaultSessionFilter())
+                .header("Content-Type", APPLICATION_JSON_VALUE)
+                .when()
+                .post("/auth/id/login")
+                .then()
+                .assertThat()
+                .statusCode(400)
+                .body("message", equalTo("ID-kaardi sertifikaadi kehtivuse info küsimine ei õnnestunud. Palun proovige mõne aja pärast uuesti."));
+
+        ocspWireMockServer.verify(1, WireMock.postRequestedFor(urlEqualTo("/esteid2018")));
+        ocspWireMockServer.verify(0, WireMock.postRequestedFor(urlEqualTo("/ocsp/fallback")));
+    }
+
+    @Test
+    @Tag(value = "ESTEID_LOGIN_ENDPOINT")
     @Tag(value = "OCSP_VALID_RESPONSE")
     @Tag(value = "IDCARD_ERROR_HANDLING")
     void handleRequest_OcspServiceNotAvailable_Error() {
